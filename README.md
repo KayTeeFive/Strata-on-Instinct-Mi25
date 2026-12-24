@@ -64,6 +64,7 @@ The first start creates a Python environment and packs the model. The API is Ope
 | `REASONING` | `medium` | `none`, `low`, `medium` or `high` |
 | `PIPELINE` | `0` | `1` adds `--pipeline-windows 2` (needs `GPUS=2`) |
 | `TRIM` | `0` | `1` adds `--trim-stage-weights` (needs `GPUS=2`) |
+| `LOOKUP_MAX_T` | `0` on one GPU | Widest prompt-lookup window, `0` to `16`; `0` is off |
 
 Set `API_KEY` whenever the server is reachable from the network.
 
@@ -76,6 +77,8 @@ curl -s http://127.0.0.1:8080/v1/chat/completions \
 ```
 
 The expected answer is 391.
+
+`./test900.sh http://HOST:PORT` runs a short and a long request and prints the speed of each. Run it with `GPUS=1` and `GPUS=2`.
 
 ## Layer split
 
@@ -99,6 +102,7 @@ Upstream reports about +36% decode for pipelining and +2% more for trimming on t
 ├── build900.sh                  # compile step, runs inside the container
 ├── run_build900.sh              # image, clone, patch, build
 ├── strata900.sh                 # start the server
+├── test900.sh                   # smoke test of a running server
 └── src/                         # Strata checkout (created, not committed)
 ```
 
@@ -108,6 +112,7 @@ Upstream reports about +36% decode for pipelining and +2% more for trimming on t
 | --- | --- |
 | `No compatible code objects found` | The binary was built for another architecture. Rebuild |
 | `hipErrorNoDevice`, `Fail allocation host memory` | Seen with HIP 5.7.1 (Debian trixie). Use the forky image |
+| One GPU stops after a few tokens or during warm-up, then `non-finite logits` | 12-token lookup windows. Keep `LOOKUP_MAX_T` unset or `0` |
 | `unknown target 'strata'` | The CMake option must be `STRATA_HIP_GFX906=ON`, also for `gfx900` |
 | `git apply` fails | Upstream changed. Check out the commit the patch was made for |
 

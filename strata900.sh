@@ -4,6 +4,7 @@
 # Run run_build900.sh first, then: ./strata900.sh
 # Variables: MODEL_DIR MODEL_NAME GPUS=1|2 HOST PORT API_KEY HSA_OVERRIDE
 # Two GPUs: LAYER_SPLIT=auto|K PIPELINE=1 TRIM=1
+# Decode: LOOKUP_MAX_T=0..16 (default: 0 on one GPU)
 # Control vector: CVEC_DIR CVEC_NAME CVEC_SCALE CVEC_FROM CVEC_TO
 
 set -euo pipefail
@@ -20,6 +21,8 @@ PORT=${PORT:-8080}
 PIPELINE=${PIPELINE:-0}
 TRIM=${TRIM:-0}
 LAYER_SPLIT=${LAYER_SPLIT:-auto}
+# Widest prompt-lookup window in tokens; 0 = off, empty = the default below
+LOOKUP_MAX_T=${LOOKUP_MAX_T:-}
 
 # Coder models need their own expert profile (picked by "coder" in MODEL_DIR)
 if [[ ${MODEL_DIR,,} == *coder* ]]; then DEF=expert-profile-coder.bin; else DEF=expert-profile.bin; fi
@@ -57,6 +60,10 @@ if [ "$PIPELINE$TRIM" != 00 ] && [ "$GPUS" != 2 ]; then
 fi
 
 [[ $LAYER_SPLIT =~ ^(auto|[0-9]+)$ ]] || die "LAYER_SPLIT must be auto or a layer number"
+# Upstream turns 12-token lookup windows on for one GPU only; they hang on gfx900
+[ -z "$LOOKUP_MAX_T" ] && [ "$GPUS" = 1 ] && LOOKUP_MAX_T=0
+[[ $LOOKUP_MAX_T =~ ^([0-9]|1[0-6])?$ ]] || die "LOOKUP_MAX_T must be empty or 0..16"
+
 [[ $REASONING =~ ^(none|low|medium|high)$ ]] || die "REASONING must be none, low, medium or high"
 [[ $CONTEXT =~ ^[0-9]+$ ]] && [ "$CONTEXT" -ge 4096 ] || die "CONTEXT must be a number of tokens, at least 4096"
 [[ $PORT =~ ^[0-9]+$ ]] || die "PORT must be a number"
@@ -91,6 +98,7 @@ ENVS=(
     -e "PIPELINE=$PIPELINE"
     -e "TRIM=$TRIM"
     -e "LAYER_SPLIT=$LAYER_SPLIT"
+    -e "LOOKUP_MAX_T=$LOOKUP_MAX_T"
     -e "REASONING=$REASONING"
     -e "CONTEXT=$CONTEXT"
     -e "EXPERT_PROFILE=$EXPERT_PROFILE"
@@ -215,6 +223,10 @@ elif int(e["GPUS"]) == 2:
 
     if e["TRIM"] == "1":
         args.append("--trim-stage-weights")
+
+# Prompt-lookup window limit (empty: the engine decides)
+if e["LOOKUP_MAX_T"]:
+    args += ["--lookup-max-t", e["LOOKUP_MAX_T"]]
 
 # Control vector (optional)
 cvec = e.get("CVEC", "")

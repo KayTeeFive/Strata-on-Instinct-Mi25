@@ -43,6 +43,8 @@ API_KEY=${API_KEY:-}                # empty = no key
 HSA_OVERRIDE=${HSA_OVERRIDE:-}      # normally empty
 LAYER_SPLIT=${LAYER_SPLIT:-auto}    # auto, or a layer number (24 = 50/50)
 
+LOOKUP_MAX_T=${LOOKUP_MAX_T:-}      # empty = automatic (0 on one GPU), 0 = off
+
 # Control vector
 # Host directory containing vector files
 CVEC_DIR=${CVEC_DIR:-$HOME/Documents/Strata/Vectors}
@@ -63,7 +65,7 @@ fi
 export MODEL_DIR MODEL_NAME EXPERT_PROFILE
 export GPUS PIPELINE TRIM
 export REASONING CONTEXT LAYER_SPLIT HSA_OVERRIDE
-export HOST PORT API_KEY
+export HOST PORT API_KEY LOOKUP_MAX_T
 export CVEC_DIR CVEC_NAME CVEC_SCALE CVEC_FROM CVEC_TO
 
 echo ">> GPUS=$GPUS PIPELINE=$PIPELINE TRIM=$TRIM LAYER_SPLIT=$LAYER_SPLIT HOST=$HOST PORT=$PORT"
