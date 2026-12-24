@@ -139,7 +139,7 @@ T=terminal
 if [ ! -f .venv-900/.ready ]; then
     echo ">> Preparing Python environment"
     python3 -m venv .venv-900
-    .venv-900/bin/pip install numpy regex jinja2
+    .venv-900/bin/pip install numpy regex jinja2 psutil
     .venv-900/bin/python -c "import gguf" 2>/dev/null || .venv-900/bin/pip install gguf
     touch .venv-900/.ready
 fi
