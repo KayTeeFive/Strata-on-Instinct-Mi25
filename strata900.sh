@@ -202,7 +202,11 @@ available = int(mem["MemAvailable"].split()[0]) * 1024
 if available < os.path.getsize(e["PACK"] + "/experts.bin") + 8 * 2**30:
     args.append("--mmap-experts")
 
-if int(e["GPUS"]) == 2:
+# Explicitly select HIP backend and GPU devices.
+if int(e["GPUS"]) == 1:
+    cfg.update(backend="hip", gpu=[0])
+
+elif int(e["GPUS"]) == 2:
     args += ["--layer-split", e["LAYER_SPLIT"]]
     cfg.update(backend="hip", gpu=[1, 0])
 
