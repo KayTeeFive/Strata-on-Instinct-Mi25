@@ -45,7 +45,7 @@ The script builds the `strata900:forky` image, clones Strata into `src/`, applie
 
 ```sh
 ./strata900.sh            # one GPU
-GPUS=2 ./strata900.sh     # two GPUs, layer split
+GPUS=1,0 ./strata900.sh     # two GPUs, layer split
 ```
 
 The first start creates a Python environment and packs the model. The API is OpenAI-compatible at `http://127.0.0.1:8080/v1`.
@@ -54,16 +54,16 @@ The first start creates a Python environment and packs the model. The API is Ope
 | --- | --- | --- |
 | `MODEL_DIR` | `~/Documents/Strata/Models/IQ2_XS` | Directory with the GGUF shards |
 | `MODEL_NAME` | `qwen3.8-flash-next-iq2_xs` | Model name exposed by the API |
-| `GPUS` | `1` | `1` or `2` |
+| `GPUS` | `0` | card numbers, main last: `0`, `1,0` |
 | `HOST` | `127.0.0.1` | Listen address, `0.0.0.0` for all interfaces |
 | `PORT` | `8080` | Listen port |
 | `API_KEY` | empty | Require `Authorization: Bearer <key>` |
 | `HSA_OVERRIDE` | empty | Sets `HSA_OVERRIDE_GFX_VERSION` |
-| `LAYER_SPLIT` | `auto` | `auto` or a layer number (needs `GPUS=2`) |
+| `LAYER_SPLIT` | `auto` | `auto` or a layer number (needs `GPUS=1,0`) |
 | `CONTEXT` | `131072` | Context window in tokens |
 | `REASONING` | `medium` | `none`, `low`, `medium` or `high` |
-| `PIPELINE` | `0` | `1` adds `--pipeline-windows 2` (needs `GPUS=2`) |
-| `TRIM` | `0` | `1` adds `--trim-stage-weights` (needs `GPUS=2`) |
+| `PIPELINE` | `0` | `1` adds `--pipeline-windows 2` (needs `GPUS=1,0`) |
+| `TRIM` | `0` | `1` adds `--trim-stage-weights` (needs `GPUS=1,0`) |
 | `LOOKUP_MAX_T` | `0` on one GPU | Widest prompt-lookup window, `0` to `16`; `0` is off |
 
 Set `API_KEY` whenever the server is reachable from the network.
@@ -78,17 +78,27 @@ curl -s http://127.0.0.1:8080/v1/chat/completions \
 
 The expected answer is 391.
 
-`./test900.sh http://HOST:PORT` runs a short and a long request and prints the speed of each. Run it with `GPUS=1` and `GPUS=2`.
+`./test900.sh http://HOST:PORT` runs a short and a long request and prints the speed of each. Run it with `GPUS=0` and `GPUS=1,0`.
+
+## Card roles
+
+`GPU_ROLES` (in `.env` or on the command line) picks the cards and overrides the `GPUS` list:
+
+```sh
+GPU_ROLES=3=main,2=helper,1=helper,0=off ./run_strata900.sh
+```
+
+Exactly one card is `main`; unlisted cards are off. Card numbers are HIP device numbers. Engine order is helpers by number, then main. With three or more cards, a manual `LAYER_SPLIT` lists the first layer of each later card (`16,32`). More than two cards is untested on `gfx900`.
 
 ## Layer split
 
-With `GPUS=2` the engine places the split by itself (`LAYER_SPLIT=auto`), based on the free VRAM of each card. A number sets the first layer of the second GPU: `LAYER_SPLIT=24` gives 24 layers to each. `strata-900.auto.json` is regenerated on every start.
+With `GPUS=1,0` the engine places the split by itself (`LAYER_SPLIT=auto`), based on the free VRAM of each card. A number sets the first layer of the second GPU: `LAYER_SPLIT=24` gives 24 layers to each. `strata-900.auto.json` is regenerated on every start.
 
 Two optional modes are off by default:
 
 ```sh
-GPUS=2 PIPELINE=1 ./strata900.sh          # first GPU starts the next window early
-GPUS=2 PIPELINE=1 TRIM=1 ./strata900.sh   # plus trimmed stage weights
+GPUS=1,0 PIPELINE=1 ./strata900.sh          # first GPU starts the next window early
+GPUS=1,0 PIPELINE=1 TRIM=1 ./strata900.sh   # plus trimmed stage weights
 ```
 
 Upstream reports about +36% decode for pipelining and +2% more for trimming on two MI50. Neither mode has been tested on `gfx900`, so compare speed and answers with a run without them.

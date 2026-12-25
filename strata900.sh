@@ -2,8 +2,8 @@
 # Run Strata on gfx900 (Radeon Instinct MI25, Radeon Pro WX 9100). Experimental.
 # Keep this script in the repository root, next to src/ and docker/.
 # Run run_build900.sh first, then: ./strata900.sh
-# Variables: MODEL_DIR MODEL_NAME GPUS=1|2 HOST PORT API_KEY HSA_OVERRIDE
-# Two GPUs: LAYER_SPLIT=auto|K PIPELINE=1 TRIM=1
+# Variables: MODEL_DIR MODEL_NAME GPUS=0|1,0 HOST PORT API_KEY HSA_OVERRIDE
+# Two or more GPUs: LAYER_SPLIT=auto|K PIPELINE=1 TRIM=1
 # Decode: LOOKUP_MAX_T=0..16 (default: 0 on one GPU)
 # Control vector: CVEC_DIR CVEC_NAME CVEC_SCALE CVEC_FROM CVEC_TO
 
@@ -15,7 +15,9 @@ USER_HOME=$(getent passwd "${SUDO_USER:-$(id -un)}" | cut -d: -f6)
 
 MODEL_DIR=${MODEL_DIR:-$USER_HOME/Documents/Strata/Models/IQ2_XS}
 MODEL_NAME=${MODEL_NAME:-qwen3.8-flash-next-iq2_xs}
-GPUS=${GPUS:-1}
+GPUS=${GPUS:-0}                  # card numbers, main last: 0 or 1,0
+# Card roles, e.g. 3=main,2=helper,1=helper,0=off (empty = use GPUS)
+GPU_ROLES=${GPU_ROLES:-}
 HOST=${HOST:-127.0.0.1}
 PORT=${PORT:-8080}
 PIPELINE=${PIPELINE:-0}
@@ -51,17 +53,46 @@ command -v docker >/dev/null || die "docker is not installed"
 [ -e /dev/kfd ] || die "/dev/kfd not found (is the amdgpu driver loaded?)"
 [ -d "$MODEL_DIR" ] || die "model directory $MODEL_DIR not found (set MODEL_DIR=...)"
 
-[[ $GPUS =~ ^[12]$ ]] || die "GPUS must be 1 or 2"
+# GPU_ROLES overrides GPUS. Engine order: helpers by number, then main.
+if [ -n "$GPU_ROLES" ]; then
+    GPU_ROLES=${GPU_ROLES//[[:space:]]/}
+    GPU_ROLES=${GPU_ROLES,,}
+    main="" helpers=() seen=" "
+    IFS=, read -ra PARTS <<< "$GPU_ROLES"
+    for part in "${PARTS[@]}"; do
+        [[ $part =~ ^(0|[1-9][0-9]?)=(main|helper|off)$ ]] || die "GPU_ROLES: bad entry '$part' (use N=main|helper|off)"
+        n=${BASH_REMATCH[1]} role=${BASH_REMATCH[2]}
+        [[ $seen != *" $n "* ]] || die "GPU_ROLES: card $n is listed twice"
+        seen+="$n "
+        case $role in
+            main) [ -z "$main" ] || die "GPU_ROLES: only one card can be main"; main=$n ;;
+            helper) helpers+=("$n") ;;
+        esac
+    done
+    [ -n "$main" ] || die "GPU_ROLES: one card must be main"
+    if [ ${#helpers[@]} -gt 0 ]; then
+        mapfile -t helpers < <(printf '%s\n' "${helpers[@]}" | sort -n)
+    fi
+    ORDER=("${helpers[@]}" "$main")
+    GPUS=$(IFS=,; echo "${ORDER[*]}")
+    echo ">> GPU roles: $GPU_ROLES (engine order: $GPUS)"
+fi
+
+GPUS=${GPUS//[[:space:]]/}
+[[ $GPUS =~ ^(0|[1-9][0-9]?)(,(0|[1-9][0-9]?))*$ ]] || die "GPUS must be card numbers, e.g. 0 or 1,0"
+IFS=, read -ra CARDS <<< "$GPUS"
+[ -z "$(printf '%s\n' "${CARDS[@]}" | sort | uniq -d)" ] || die "GPUS: a card is listed twice"
+NGPU=${#CARDS[@]}
 [[ $HOST =~ ^[A-Za-z0-9.-]+$ ]] || die "HOST must be an IPv4 address or a host name"
 [[ $PIPELINE =~ ^[01]$ && $TRIM =~ ^[01]$ ]] || die "PIPELINE and TRIM must be 0 or 1"
 
-if [ "$PIPELINE$TRIM" != 00 ] && [ "$GPUS" != 2 ]; then
-    die "PIPELINE and TRIM need GPUS=2"
+if [ "$PIPELINE$TRIM" != 00 ] && [ "$NGPU" -lt 2 ]; then
+    die "PIPELINE and TRIM need at least 2 GPUs"
 fi
 
-[[ $LAYER_SPLIT =~ ^(auto|[0-9]+)$ ]] || die "LAYER_SPLIT must be auto or a layer number"
+[[ $LAYER_SPLIT =~ ^(auto|[0-9]+(,[0-9]+)*)$ ]] || die "LAYER_SPLIT must be auto or layer numbers, e.g. 16,32"
 # Upstream turns 12-token lookup windows on for one GPU only; they hang on gfx900
-[ -z "$LOOKUP_MAX_T" ] && [ "$GPUS" = 1 ] && LOOKUP_MAX_T=0
+[ -z "$LOOKUP_MAX_T" ] && [ "$NGPU" = 1 ] && LOOKUP_MAX_T=0
 [[ $LOOKUP_MAX_T =~ ^([0-9]|1[0-6])?$ ]] || die "LOOKUP_MAX_T must be empty or 0..16"
 
 [[ $REASONING =~ ^(none|low|medium|high)$ ]] || die "REASONING must be none, low, medium or high"
@@ -93,6 +124,7 @@ fi
 
 ENVS=(
     -e "GPUS=$GPUS"
+    -e "GPU_ROLES=$GPU_ROLES"
     -e "HOST=$HOST"
     -e "PORT=$PORT"
     -e "PIPELINE=$PIPELINE"
@@ -211,12 +243,15 @@ if available < os.path.getsize(e["PACK"] + "/experts.bin") + 8 * 2**30:
     args.append("--mmap-experts")
 
 # Explicitly select HIP backend and GPU devices.
-if int(e["GPUS"]) == 1:
-    cfg.update(backend="hip", gpu=[0])
+gpus = [int(n) for n in e["GPUS"].split(",")]
+ngpu = len(gpus)
+cfg.update(backend="hip", gpu=gpus, gpu_order="as_given")
 
-elif int(e["GPUS"]) == 2:
+if e["GPU_ROLES"]:
+    cfg["gpu_roles"] = dict(p.split("=") for p in e["GPU_ROLES"].split(","))
+
+if ngpu > 1:
     args += ["--layer-split", e["LAYER_SPLIT"]]
-    cfg.update(backend="hip", gpu=[1, 0])
 
     if e["PIPELINE"] == "1":
         args += ["--pipeline-windows", "2"]

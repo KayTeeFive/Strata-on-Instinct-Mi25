@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Launcher for strata900.sh. Edit the values below, then run: ./run_strata900.sh
-# A variable set on the command line wins: GPUS=1 PORT=9000 ./run_strata900.sh
+# A variable set on the command line wins: GPUS=0 PORT=9000 ./run_strata900.sh
 set -euo pipefail
 
 DIR=$(dirname "$(readlink -f "$0")")
@@ -30,7 +30,7 @@ REASONING=${REASONING:-medium}      # thinking level: none, low, medium, high
 CONTEXT=${CONTEXT:-131072}          # context window in tokens: 131072 = 128K
 
 # GPUs and extra modes
-GPUS=${GPUS:-2}                     # 1 or 2
+GPUS=${GPUS:-1,0}                   # card numbers, main last
 PIPELINE=${PIPELINE:-1}             # 1 = --pipeline-windows 2 (2 GPUs only)
 TRIM=${TRIM:-1}                     # 1 = --trim-stage-weights (2 GPUs only)
 
@@ -56,14 +56,22 @@ CVEC_SCALE=${CVEC_SCALE:-1.0}
 CVEC_FROM=${CVEC_FROM:-4}
 CVEC_TO=${CVEC_TO:-44}
 
-# The extra modes need two GPUs
-if [ "$GPUS" = 1 ]; then
+GPU_ROLES=${GPU_ROLES:-}            # e.g. 3=main,2=helper,1=helper,0=off; overrides GPUS
+
+# The extra modes need two or more GPUs
+if [ -n "$GPU_ROLES" ]; then
+    NGPU=$(tr ',' '\n' <<< "${GPU_ROLES,,}" | grep -cE '=[[:space:]]*(main|helper)' || true)
+else
+    NGPU=$(tr ',' '\n' <<< "$GPUS" | grep -c . || true)
+fi
+
+if [ "$NGPU" = 1 ]; then
     PIPELINE=0
     TRIM=0
 fi
 
 export MODEL_DIR MODEL_NAME EXPERT_PROFILE
-export GPUS PIPELINE TRIM
+export GPUS GPU_ROLES PIPELINE TRIM
 export REASONING CONTEXT LAYER_SPLIT HSA_OVERRIDE
 export HOST PORT API_KEY LOOKUP_MAX_T
 export CVEC_DIR CVEC_NAME CVEC_SCALE CVEC_FROM CVEC_TO
